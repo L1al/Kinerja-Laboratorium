@@ -1,0 +1,365 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Aset;
+use App\Models\JadwalPemeliharaan;
+use App\Models\JadwalPraktikum;
+use App\Models\Laboratorium;
+use App\Models\TiketKerusakan;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class DashboardMonitoringController extends Controller
+{
+    private const JAM_OPERASIONAL_HARIAN = 8.0;
+    private const AMBANG_KETERSEDIAAN_LAB = 70.0;
+    private const AMBANG_KERUSAKAN_BERULANG = 3;
+
+    public function kpi(Request $request): JsonResponse
+    {
+        $periode = $request->query('periode');
+        $labId = $request->query('laboratorium_id');
+        [$startDate, $endDate] = $this->parsePeriode($periode);
+
+        // 1. Total aset & 2. Persentase perangkat berfungsi
+        $asetQuery = Aset::query();
+        if ($labId) {
+            $asetQuery->where('laboratorium_id', $labId);
+        }
+
+        $totalAset = (clone $asetQuery)->count();
+        $perangkatBerfungsi = (clone $asetQuery)
+            ->whereIn('status', ['tersedia', 'digunakan'])
+            ->count();
+
+        $persentaseBerfungsi = $totalAset > 0
+            ? round(($perangkatBerfungsi / $totalAset) * 100, 2)
+            : 0.0;
+
+        // 3. Jumlah kerusakan per periode & 6. Rata-rata waktu penyelesaian
+        $tiketQuery = TiketKerusakan::query();
+        if ($labId) {
+            $tiketQuery->whereHas('aset', function ($q) use ($labId) {
+                $q->where('laboratorium_id', $labId);
+            });
+        }
+        if ($startDate && $endDate) {
+            $tiketQuery->whereBetween('tanggal_lapor', [$startDate->startOfDay(), $endDate->endOfDay()]);
+        }
+
+        $jumlahKerusakan = (clone $tiketQuery)->count();
+
+        $selesaiList = (clone $tiketQuery)
+            ->whereNotNull('tanggal_selesai')
+            ->whereNotNull('tanggal_lapor')
+            ->get(['tanggal_lapor', 'tanggal_selesai']);
+
+        $rataJamPenyelesaian = 0.0;
+        if ($selesaiList->isNotEmpty()) {
+            $totalJam = $selesaiList->sum(function ($tiket) {
+                $mulai = Carbon::parse($tiket->tanggal_lapor);
+                $selesai = Carbon::parse($tiket->tanggal_selesai);
+                return max(0, $mulai->diffInMinutes($selesai) / 60);
+            });
+            $rataJamPenyelesaian = round($totalJam / $selesaiList->count(), 2);
+        }
+
+        // 4. Utilisasi ruangan
+        $utilisasiRuangan = $this->hitungPersentaseUtilisasi($labId, $startDate, $endDate);
+
+        // 5. Pemeliharaan tepat waktu
+        $pemeliharaanQuery = JadwalPemeliharaan::query();
+        if ($labId) {
+            $pemeliharaanQuery->whereHas('aset', function ($q) use ($labId) {
+                $q->where('laboratorium_id', $labId);
+            });
+        }
+        if ($startDate && $endDate) {
+            $pemeliharaanQuery->whereBetween('tanggal_rencana', [
+                $startDate->toDateString(),
+                $endDate->toDateString(),
+            ]);
+        }
+
+        $totalTerjadwal = (clone $pemeliharaanQuery)->count();
+        $tepatWaktu = (clone $pemeliharaanQuery)
+            ->whereNotNull('tanggal_realisasi')
+            ->whereColumn('tanggal_realisasi', '<=', 'tanggal_rencana')
+            ->count();
+
+        $pemeliharaanTepatWaktu = $totalTerjadwal > 0
+            ? round(($tepatWaktu / $totalTerjadwal) * 100, 2)
+            : 0.0;
+
+        return response()->json([
+            'filters' => [
+                'periode' => $periode,
+                'laboratorium_id' => $labId ? (int) $labId : null,
+            ],
+            'data' => [
+                'total_aset' => $totalAset,
+                'persentase_perangkat_berfungsi' => $persentaseBerfungsi,
+                'jumlah_kerusakan' => $jumlahKerusakan,
+                'utilisasi_ruangan' => $utilisasiRuangan,
+                'pemeliharaan_tepat_waktu' => $pemeliharaanTepatWaktu,
+                'rata_rata_waktu_penyelesaian_jam' => $rataJamPenyelesaian,
+            ],
+        ]);
+    }
+
+    public function kerusakan(Request $request): JsonResponse
+    {
+        $periode = $request->query('periode');
+        $labId = $request->query('laboratorium_id');
+        [$startDate, $endDate] = $this->parsePeriode($periode);
+
+        $query = TiketKerusakan::query()
+            ->selectRaw("DATE_FORMAT(tanggal_lapor, '%Y-%m') as bulan, COUNT(*) as total")
+            ->whereNotNull('tanggal_lapor');
+
+        if ($labId) {
+            $query->whereHas('aset', function ($q) use ($labId) {
+                $q->where('laboratorium_id', $labId);
+            });
+        }
+
+        if ($startDate && $endDate) {
+            $query->whereBetween('tanggal_lapor', [$startDate->startOfDay(), $endDate->endOfDay()]);
+        }
+
+        $rows = $query
+            ->groupBy('bulan')
+            ->orderBy('bulan')
+            ->get();
+
+        return response()->json([
+            'filters' => [
+                'periode' => $periode,
+                'laboratorium_id' => $labId ? (int) $labId : null,
+            ],
+            'labels' => $rows->pluck('bulan')->values(),
+            'series' => $rows->pluck('total')->map(fn ($v) => (int) $v)->values(),
+        ]);
+    }
+
+    public function utilisasi(Request $request): JsonResponse
+    {
+        $periode = $request->query('periode');
+        $labId = $request->query('laboratorium_id');
+        [$startDate, $endDate] = $this->parsePeriode($periode);
+
+        $labsQuery = Laboratorium::query()->orderBy('nama');
+        if ($labId) {
+            $labsQuery->where('id', $labId);
+        }
+
+        $labs = $labsQuery->get();
+        $labels = [];
+        $series = [];
+
+        foreach ($labs as $lab) {
+            $labels[] = $lab->nama;
+            $series[] = $this->hitungPersentaseUtilisasi((string) $lab->id, $startDate, $endDate);
+        }
+
+        return response()->json([
+            'filters' => [
+                'periode' => $periode,
+                'laboratorium_id' => $labId ? (int) $labId : null,
+            ],
+            'labels' => $labels,
+            'series' => $series,
+        ]);
+    }
+
+    public function peringatan(Request $request): JsonResponse
+    {
+        $periode = $request->query('periode');
+        $labId = $request->query('laboratorium_id');
+        [$startDate, $endDate] = $this->parsePeriode($periode);
+
+        $items = [];
+
+        // 1. Aset dengan kerusakan berulang (>= 3 kali)
+        $tiketBerulangQuery = TiketKerusakan::query()
+            ->select('aset_id', DB::raw('COUNT(*) as jumlah_rusak'))
+            ->whereNotNull('aset_id');
+
+        if ($labId) {
+            $tiketBerulangQuery->whereHas('aset', function ($q) use ($labId) {
+                $q->where('laboratorium_id', $labId);
+            });
+        }
+        if ($startDate && $endDate) {
+            $tiketBerulangQuery->whereBetween('tanggal_lapor', [$startDate->startOfDay(), $endDate->endOfDay()]);
+        }
+
+        $asetRusakBerulang = $tiketBerulangQuery
+            ->groupBy('aset_id')
+            ->having('jumlah_rusak', '>=', self::AMBANG_KERUSAKAN_BERULANG)
+            ->with('aset.laboratorium')
+            ->get();
+
+        foreach ($asetRusakBerulang as $row) {
+            $aset = $row->aset;
+            $items[] = [
+                'tipe' => 'kerusakan_berulang',
+                'target' => $aset?->kode_aset ?? ('Aset #' . $row->aset_id),
+                'laboratorium' => $aset?->laboratorium?->nama ?? '-',
+                'detail' => "Kerusakan berulang sebanyak {$row->jumlah_rusak} kali",
+                'nilai' => (int) $row->jumlah_rusak,
+            ];
+        }
+
+        // 2. Jadwal pemeliharaan terlewat
+        $pemeliharaanTerlewatQuery = JadwalPemeliharaan::query()
+            ->where(function ($q) {
+                $q->where(function ($sub) {
+                    $sub->whereNull('tanggal_realisasi')
+                        ->whereDate('tanggal_rencana', '<', Carbon::today()->toDateString());
+                })->orWhere(function ($sub) {
+                    $sub->whereNotNull('tanggal_realisasi')
+                        ->whereColumn('tanggal_realisasi', '>', 'tanggal_rencana');
+                });
+            })
+            ->with('aset.laboratorium');
+
+        if ($labId) {
+            $pemeliharaanTerlewatQuery->whereHas('aset', function ($q) use ($labId) {
+                $q->where('laboratorium_id', $labId);
+            });
+        }
+        if ($startDate && $endDate) {
+            $pemeliharaanTerlewatQuery->whereBetween('tanggal_rencana', [
+                $startDate->toDateString(),
+                $endDate->toDateString(),
+            ]);
+        }
+
+        foreach ($pemeliharaanTerlewatQuery->get() as $jadwal) {
+            $aset = $jadwal->aset;
+            $rencana = optional($jadwal->tanggal_rencana)->format('Y-m-d');
+            $realisasi = optional($jadwal->tanggal_realisasi)->format('Y-m-d');
+
+            $detail = $realisasi
+                ? "Terealisasi {$realisasi} (melewati rencana {$rencana})"
+                : "Belum terealisasi sejak rencana {$rencana}";
+
+            $items[] = [
+                'tipe' => 'pemeliharaan_terlewat',
+                'target' => $aset?->kode_aset ?? ('Aset #' . $jadwal->aset_id),
+                'laboratorium' => $aset?->laboratorium?->nama ?? '-',
+                'detail' => $detail,
+                'nilai' => null,
+            ];
+        }
+
+        // 3. Laboratorium dengan ketersediaan di bawah 70%
+        $labsQuery = Laboratorium::query()->withCount([
+            'aset as total_aset_count',
+            'aset as aset_tersedia_count' => function ($q) {
+                $q->where('status', 'tersedia');
+            },
+        ]);
+
+        if ($labId) {
+            $labsQuery->where('id', $labId);
+        }
+
+        foreach ($labsQuery->get() as $lab) {
+            if ($lab->total_aset_count > 0) {
+                $persenTersedia = round(($lab->aset_tersedia_count / $lab->total_aset_count) * 100, 2);
+                if ($persenTersedia < self::AMBANG_KETERSEDIAAN_LAB) {
+                    $items[] = [
+                        'tipe' => 'ketersediaan_lab_rendah',
+                        'target' => $lab->nama,
+                        'laboratorium' => $lab->nama,
+                        'detail' => "Ketersediaan aset {$persenTersedia}% (di bawah " . self::AMBANG_KETERSEDIAAN_LAB . "%)",
+                        'nilai' => $persenTersedia,
+                    ];
+                }
+            }
+        }
+
+        return response()->json([
+            'filters' => [
+                'periode' => $periode,
+                'laboratorium_id' => $labId ? (int) $labId : null,
+            ],
+            'items' => $items,
+        ]);
+    }
+
+    private function hitungPersentaseUtilisasi(?string $labId, ?Carbon $startDate, ?Carbon $endDate): float
+    {
+        $jadwalQuery = JadwalPraktikum::query();
+        if ($labId) {
+            $jadwalQuery->where('laboratorium_id', $labId);
+        }
+        if ($startDate && $endDate) {
+            $jadwalQuery->whereBetween('tanggal', [
+                $startDate->toDateString(),
+                $endDate->toDateString(),
+            ]);
+        }
+
+        $jadwals = $jadwalQuery->get(['jam_mulai', 'jam_selesai', 'tanggal']);
+        if ($jadwals->isEmpty()) {
+            return 0.0;
+        }
+
+        $jamTerpakai = $jadwals->sum(function ($item) {
+            $mulai = Carbon::parse($item->jam_mulai);
+            $selesai = Carbon::parse($item->jam_selesai);
+            return max(0, $mulai->diffInMinutes($selesai) / 60);
+        });
+
+        $jumlahLab = $labId
+            ? 1
+            : max(1, Laboratorium::query()->count());
+
+        $jumlahHari = ($startDate && $endDate)
+            ? max(1, $startDate->diffInDays($endDate) + 1)
+            : max(1, $jadwals->pluck('tanggal')->map(fn ($d) => Carbon::parse($d)->toDateString())->unique()->count());
+
+        $jamOperasional = $jumlahLab * $jumlahHari * self::JAM_OPERASIONAL_HARIAN;
+
+        if ($jamOperasional <= 0) {
+            return 0.0;
+        }
+
+        return round(($jamTerpakai / $jamOperasional) * 100, 2);
+    }
+
+    private function parsePeriode(?string $periode): array
+    {
+        if (!$periode) {
+            return [null, null];
+        }
+
+        if (str_contains($periode, ',')) {
+            [$rawStart, $rawEnd] = array_pad(explode(',', $periode, 2), 2, null);
+            try {
+                $start = $rawStart ? Carbon::parse(trim($rawStart)) : null;
+                $end = $rawEnd ? Carbon::parse(trim($rawEnd)) : null;
+                if ($start && $end) {
+                    return [$start, $end];
+                }
+            } catch (\Throwable) {
+                return [null, null];
+            }
+        }
+
+        if (preg_match('/^\d{4}-\d{2}$/', $periode)) {
+            $start = Carbon::createFromFormat('Y-m', $periode)->startOfMonth();
+            $end = Carbon::createFromFormat('Y-m', $periode)->endOfMonth();
+            return [$start, $end];
+        }
+
+        return [null, null];
+    }
+}
