@@ -71,6 +71,7 @@
                         <select id="filterPeriode" class="form-select">
                             <option value="2024-02" selected>2024-02 (Februari 2024)</option>
                             <option value="2024-01">2024-01 (Januari 2024)</option>
+                            <option value="2024-03">2024-03 (Maret 2024)</option>
                             <option value="all">Semua Periode</option>
                         </select>
                     </div>
@@ -303,6 +304,7 @@
 
         let chartKerusakanInstance = null;
         let chartUtilisasiInstance = null;
+        let dashboardRequestSequence = 0;
 
         function initCharts() {
             if (typeof Chart === 'undefined') {
@@ -454,40 +456,58 @@
 
             const tbody = document.getElementById('tbodyPeringatan');
             const badgeCount = document.getElementById('badgeJumlahPeringatan');
-            tbody.innerHTML = '';
+            tbody.replaceChildren();
             badgeCount.textContent = `${items.length} Peringatan`;
 
             if (items.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="6" class="text-center text-muted py-4">
-                            <i class="bi bi-check2-circle text-success me-1"></i>
-                            Tidak ada peringatan untuk filter yang dipilih.
-                        </td>
-                    </tr>`;
+                const emptyRow = document.createElement('tr');
+                const emptyCell = document.createElement('td');
+                emptyCell.colSpan = 6;
+                emptyCell.className = 'text-center text-muted py-4';
+                emptyCell.textContent = 'Tidak ada peringatan untuk filter yang dipilih.';
+                emptyRow.appendChild(emptyCell);
+                tbody.appendChild(emptyRow);
                 return;
             }
 
             items.forEach((row, index) => {
                 const isDanger = row.tipe === 'kerusakan_berulang' || row.tipe === 'ketersediaan_lab_rendah';
-                const badgeClass = isDanger ? 'bg-danger' : 'bg-warning text-dark';
                 const nilaiTampil = row.nilai !== null && row.nilai !== undefined
                     ? (row.tipe === 'ketersediaan_lab_rendah' ? `${row.nilai}%` : row.nilai)
                     : '-';
 
-                tbody.innerHTML += `
-                    <tr>
-                        <td>${index + 1}</td>
-                        <td><span class="badge ${badgeClass}">${formatTipePeringatan(row.tipe)}</span></td>
-                        <td class="fw-semibold">${row.target ?? '-'}</td>
-                        <td>${row.laboratorium ?? '-'}</td>
-                        <td>${row.detail ?? '-'}</td>
-                        <td class="fw-semibold">${nilaiTampil}</td>
-                    </tr>`;
+                const tr = document.createElement('tr');
+                const cells = [
+                    { value: index + 1 },
+                    { value: formatTipePeringatan(row.tipe), badge: true, badgeClass: isDanger ? 'bg-danger' : 'bg-warning text-dark' },
+                    { value: row.target ?? '-', className: 'fw-semibold' },
+                    { value: row.laboratorium ?? '-' },
+                    { value: row.detail ?? '-' },
+                    { value: nilaiTampil, className: 'fw-semibold' },
+                ];
+
+                cells.forEach((cell) => {
+                    const td = document.createElement('td');
+                    if (cell.className) td.className = cell.className;
+
+                    if (cell.badge) {
+                        const badge = document.createElement('span');
+                        badge.className = `badge ${cell.badgeClass}`;
+                        badge.textContent = String(cell.value);
+                        td.appendChild(badge);
+                    } else {
+                        td.textContent = String(cell.value);
+                    }
+
+                    tr.appendChild(td);
+                });
+
+                tbody.appendChild(tr);
             });
         }
 
         async function loadDashboardData() {
+            const requestSequence = ++dashboardRequestSequence;
             const periode = document.getElementById('filterPeriode').value;
             const labId = document.getElementById('filterLab').value;
             const badgeMode = document.getElementById('badgeModeData');
@@ -524,9 +544,13 @@
                     fetchJsonEndpoint(peringatanUrl),
                 ]);
 
+                // Abaikan respons lama jika pengguna sudah mengganti filter lagi.
+                if (requestSequence !== dashboardRequestSequence) return;
+
                 renderDashboard({ kpiRes, kerusakanRes, utilisasiRes, peringatanRes });
                 badgeStatus.textContent = 'Terhubung';
             } catch (error) {
+                if (requestSequence !== dashboardRequestSequence) return;
                 badgeStatus.textContent = 'Gagal Terhubung';
                 setApiError(`Gagal mengambil data dari endpoint API (${API_BASE_URL}): ${error.message}. Pastikan server backend & database aktif, serta sesuaikan API_BASE_URL jika berbeda host/port.`);
             }
