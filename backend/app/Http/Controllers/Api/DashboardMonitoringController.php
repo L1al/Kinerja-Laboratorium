@@ -296,43 +296,139 @@ class DashboardMonitoringController extends Controller
 
     private function hitungPersentaseUtilisasi(?string $labId, ?Carbon $startDate, ?Carbon $endDate): float
     {
-        $jadwalQuery = JadwalPraktikum::query();
-        if ($labId) {
-            $jadwalQuery->where('laboratorium_id', $labId);
-        }
-        if ($startDate && $endDate) {
-            $jadwalQuery->whereBetween('tanggal', [
-                $startDate->toDateString(),
-                $endDate->toDateString(),
-            ]);
-        }
+        $jumlahLab = $labId
+            ? (Laboratorium::query()->whereKey($labId)->exists() ? 1 : 0)
+            : Laboratorium::query()->count();
 
-        $jadwals = $jadwalQuery->get(['jam_mulai', 'jam_selesai', 'tanggal']);
-        if ($jadwals->isEmpty()) {
+        if ($jumlahLab < 1) {
             return 0.0;
         }
 
-        $jamTerpakai = $jadwals->sum(function ($item) {
-            $mulai = Carbon::parse($item->jam_mulai);
-            $selesai = Carbon::parse($item->jam_selesai);
-            return max(0, $mulai->diffInMinutes($selesai) / 60);
-        });
+        // Saat tidak ada filter periode, gunakan rentang global seluruh jadwal
+        // agar persentase setiap laboratorium dihitung pada rentang waktu yang sama.
+        if (!$startDate || !$endDate) {
+            $rentangJadwal = JadwalPraktikum::query()
+                ->selectRaw('MIN(tanggal) as tanggal_awal, MAX(tanggal) as tanggal_akhir')
+                ->first();
 
-        $jumlahLab = $labId
-            ? 1
-            : max(1, Laboratorium::query()->count());
+            if (!$rentangJadwal?->tanggal_awal || !$rentangJadwal?->tanggal_akhir) {
+                return 0.0;
+            }
 
-        $jumlahHari = ($startDate && $endDate)
-            ? max(1, $startDate->diffInDays($endDate) + 1)
-            : max(1, $jadwals->pluck('tanggal')->map(fn ($d) => Carbon::parse($d)->toDateString())->unique()->count());
+            $startDate = Carbon::parse($rentangJadwal->tanggal_awal);
+            $endDate = Carbon::parse($rentangJadwal->tanggal_akhir);
+        }
 
-        $jamOperasional = $jumlahLab * $jumlahHari * self::JAM_OPERASIONAL_HARIAN;
+        if ($endDate->lt($startDate)) {
+            return 0.0;
+        }
+
+        // Asumsi sementara: laboratorium beroperasi Senin-Jumat, 8 jam per hari.
+        // Hari libur nasional belum dikecualikan karena belum tersedia di database.
+        $jumlahHariOperasional = $this->hitungHariOperasional($startDate, $endDate);
+        $jamOperasional = $jumlahLab
+            * $jumlahHariOperasional
+            * self::JAM_OPERASIONAL_HARIAN;
 
         if ($jamOperasional <= 0) {
             return 0.0;
         }
 
+        $jadwalQuery = JadwalPraktikum::query()
+            ->whereBetween('tanggal', [
+                $startDate->toDateString(),
+                $endDate->toDateString(),
+            ]);
+
+        if ($labId) {
+            $jadwalQuery->where('laboratorium_id', $labId);
+        }
+
+        $jadwals = $jadwalQuery->get([
+            'laboratorium_id',
+            'tanggal',
+            'jam_mulai',
+            'jam_selesai',
+        ]);
+
+        // Satukan interval pada laboratorium dan tanggal yang sama agar jadwal
+        // yang tumpang tindih tidak membuat jam terpakai dihitung dua kali.
+        $kelompokJadwal = $jadwals->groupBy(function ($item) {
+            return $item->laboratorium_id . '|'
+                . Carbon::parse($item->tanggal)->toDateString();
+        });
+
+        $totalDetikTerpakai = 0;
+
+        foreach ($kelompokJadwal as $jadwalHarian) {
+            $intervals = [];
+
+            foreach ($jadwalHarian as $item) {
+                $mulai = Carbon::parse($item->jam_mulai);
+                $selesai = Carbon::parse($item->jam_selesai);
+
+                $mulaiDetik = ((int) $mulai->format('H') * 3600)
+                    + ((int) $mulai->format('i') * 60)
+                    + (int) $mulai->format('s');
+                $selesaiDetik = ((int) $selesai->format('H') * 3600)
+                    + ((int) $selesai->format('i') * 60)
+                    + (int) $selesai->format('s');
+
+                // Abaikan jadwal dengan durasi nol atau jam selesai tidak valid.
+                if ($selesaiDetik <= $mulaiDetik) {
+                    continue;
+                }
+
+                $intervals[] = [$mulaiDetik, $selesaiDetik];
+            }
+
+            usort($intervals, fn (array $a, array $b) => $a[0] <=> $b[0]);
+
+            $awalInterval = null;
+            $akhirInterval = null;
+
+            foreach ($intervals as [$mulaiDetik, $selesaiDetik]) {
+                if ($awalInterval === null) {
+                    $awalInterval = $mulaiDetik;
+                    $akhirInterval = $selesaiDetik;
+                    continue;
+                }
+
+                if ($mulaiDetik <= $akhirInterval) {
+                    $akhirInterval = max($akhirInterval, $selesaiDetik);
+                    continue;
+                }
+
+                $totalDetikTerpakai += $akhirInterval - $awalInterval;
+                $awalInterval = $mulaiDetik;
+                $akhirInterval = $selesaiDetik;
+            }
+
+            if ($awalInterval !== null && $akhirInterval !== null) {
+                $totalDetikTerpakai += $akhirInterval - $awalInterval;
+            }
+        }
+
+        $jamTerpakai = $totalDetikTerpakai / 3600;
+
         return round(($jamTerpakai / $jamOperasional) * 100, 2);
+    }
+
+    private function hitungHariOperasional(Carbon $startDate, Carbon $endDate): int
+    {
+        $tanggal = $startDate->copy()->startOfDay();
+        $batasAkhir = $endDate->copy()->startOfDay();
+        $jumlahHari = 0;
+
+        while ($tanggal->lte($batasAkhir)) {
+            if ($tanggal->isWeekday()) {
+                $jumlahHari++;
+            }
+
+            $tanggal->addDay();
+        }
+
+        return $jumlahHari;
     }
 
     private function parsePeriode(?string $periode): array
