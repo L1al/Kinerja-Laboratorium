@@ -347,91 +347,88 @@ if ($kategoriMasalahId) {
     }
 
     public function kerusakan(Request $request): JsonResponse
+    {
+        $periode = $request->query('periode');
+        $labId = $request->query('laboratorium_id');
+        $kategoriAsetId = $request->query('kategori_aset_id');
+        $kategoriMasalahId = $request->query('kategori_masalah_id');
+        $agregasi = $request->query('agregasi', 'bulanan');
 
-{
-
-    $periode = $request->query('periode');
-
-    $labId = $request->query('laboratorium_id');
-
-    $kategoriAsetId = $request->query('kategori_aset_id');
-    $kategoriMasalahId = $request->query('kategori_masalah_id');
-
-    [$startDate, $endDate] = $this->parsePeriode($periode);
-
-    $query = TiketKerusakan::query()
-
-        ->selectRaw("DATE_FORMAT(tanggal_lapor, '%Y-%m') as bulan, COUNT(*) as total")
-
-        ->whereNotNull('tanggal_lapor');
-
-    if ($labId || $kategoriAsetId) {
-
-    $query->whereHas('aset', function ($q) use ($labId, $kategoriAsetId) {
-
-        if ($labId) {
-
-            $q->where('laboratorium_id', $labId);
-
+        if (!in_array($agregasi, ['harian', 'bulanan', 'semesteran'], true)) {
+            $agregasi = 'bulanan';
         }
 
-        if ($kategoriAsetId) {
+        [$startDate, $endDate] = $this->parsePeriode($periode);
 
-            $q->where('kategori_aset_id', $kategoriAsetId);
-
+        // Harian: tampilkan data dalam bulan yang dipilih.
+        // Bulanan: pertahankan pola kumulatif dari awal tahun sampai bulan terpilih.
+        // Semesteran: tampilkan seluruh semester yang dipilih.
+        if ($startDate && $endDate && $agregasi === 'harian') {
+            $filterStart = $startDate->copy()->startOfMonth()->startOfDay();
+            $filterEnd = $endDate->copy()->endOfMonth()->endOfDay();
+        } elseif ($startDate && $endDate && $agregasi === 'bulanan') {
+            $filterStart = $startDate->copy()->startOfYear()->startOfDay();
+            $filterEnd = $endDate->copy()->endOfDay();
+        } elseif ($startDate && $endDate && $agregasi === 'semesteran') {
+            $tahun = $startDate->year;
+            if ($startDate->month <= 6) {
+                $filterStart = Carbon::create($tahun, 1, 1)->startOfDay();
+                $filterEnd = Carbon::create($tahun, 6, 30)->endOfDay();
+            } else {
+                $filterStart = Carbon::create($tahun, 7, 1)->startOfDay();
+                $filterEnd = Carbon::create($tahun, 12, 31)->endOfDay();
+            }
+        } else {
+            $filterStart = $startDate?->copy()->startOfDay();
+            $filterEnd = $endDate?->copy()->endOfDay();
         }
 
-    });
+        $format = match ($agregasi) {
+            'harian' => "DATE_FORMAT(tanggal_lapor, '%Y-%m-%d')",
+            'semesteran' => "CONCAT('Semester ', IF(MONTH(tanggal_lapor) <= 6, 1, 2), ' ', YEAR(tanggal_lapor))",
+            default => "DATE_FORMAT(tanggal_lapor, '%Y-%m')",
+        };
 
-}
+        $query = TiketKerusakan::query()
+            ->selectRaw("{$format} as periode, COUNT(*) as total")
+            ->whereNotNull('tanggal_lapor');
 
-    if ($kategoriMasalahId) {
-        $query->where('kategori_id', $kategoriMasalahId);
-    }
+        if ($labId || $kategoriAsetId) {
+            $query->whereHas('aset', function ($q) use ($labId, $kategoriAsetId) {
+                if ($labId) {
+                    $q->where('laboratorium_id', $labId);
+                }
+                if ($kategoriAsetId) {
+                    $q->where('kategori_aset_id', $kategoriAsetId);
+                }
+            });
+        }
 
-    if ($startDate && $endDate) {
+        if ($kategoriMasalahId) {
+            $query->where('kategori_id', $kategoriMasalahId);
+        }
 
-        $query->whereBetween('tanggal_lapor', [
+        if ($filterStart && $filterEnd) {
+            $query->whereBetween('tanggal_lapor', [$filterStart, $filterEnd]);
+        }
 
-            $startDate->copy()->startOfYear()->startOfDay(),
+        $rows = $query
+            ->groupBy('periode')
+            ->orderByRaw('MIN(tanggal_lapor)')
+            ->get();
 
-            $endDate->copy()->endOfDay(),
-
+        return response()->json([
+            'filters' => [
+                'periode' => $periode,
+                'laboratorium_id' => $labId ? (int) $labId : null,
+                'kategori_aset_id' => $kategoriAsetId ? (int) $kategoriAsetId : null,
+                'kategori_masalah_id' => $kategoriMasalahId ? (int) $kategoriMasalahId : null,
+                'agregasi' => $agregasi,
+            ],
+            'labels' => $rows->pluck('periode')->values(),
+            'series' => $rows->pluck('total')->map(fn ($v) => (int) $v)->values(),
         ]);
-
     }
-
-    $rows = $query
-
-        ->groupBy('bulan')
-
-        ->orderBy('bulan')
-
-        ->get();
-
-    return response()->json([
-
-        'filters' => [
-
-            'periode' => $periode,
-
-            'laboratorium_id' => $labId ? (int) $labId : null,
-            'kategori_aset_id' => $kategoriAsetId ? (int) $kategoriAsetId : null,
-            'kategori_masalah_id' => $kategoriMasalahId ? (int) $kategoriMasalahId : null,
-
-        ],
-
-        'labels' => $rows->pluck('bulan')->values(),
-
-        'series' => $rows->pluck('total')
-
-            ->map(fn ($v) => (int) $v)
-
-            ->values(),
-
-    ]);
-
-}
 
     public function utilisasi(Request $request): JsonResponse
 
