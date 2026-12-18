@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Monitoring Kinerja Laboratorium</title>
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Bootstrap Icons -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f4f6f9;
+        }
+        .kpi-card {
+            border: none;
+            border-radius: 0.75rem;
+            box-shadow: 0 0.125rem 0.375rem rgba(0, 0, 0, 0.05);
+            transition: transform 0.15s ease-in-out;
+        }
+        .kpi-card:hover {
+            transform: translateY(-2px);
+        }
+        .kpi-icon {
+            width: 44px;
+            height: 44px;
+            border-radius: 0.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+        }
+        .chart-container {
+            position: relative;
+            height: 290px;
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Navbar -->
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
+        <div class="container-fluid px-4">
+            <a class="navbar-brand fw-semibold d-flex align-items-center gap-2" href="#">
+                <i class="bi bi-pc-display"></i>
+                <span>SIM-LAB BI | Monitoring Kinerja Laboratorium</span>
+            </a>
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-light text-primary fw-normal" id="badgeModeData">Mode API (/api/*)</span>
+                <span class="badge bg-info text-dark fw-normal" id="badgeEndpointStatus">Menunggu Pemuatan</span>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Container -->
+    <main class="container-fluid px-4 py-4">
+
+        <!-- Filter Section (?periode= & ?laboratorium_id=) -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body">
+                <div class="row g-3 align-items-end">
+                    <div class="col-lg-3">
+                        <h5 class="card-title mb-1 fw-bold">Ringkasan Kinerja &amp; Utilisasi Laboratorium</h5>
+                    </div>
+                    <div class="col-md-4 col-lg-2">
+                        <label for="filterPeriode" class="form-label small fw-semibold text-secondary mb-1">Filter Periode</label>
+                        <select id="filterPeriode" class="form-select">
+                            <option value="2024-02" selected>2024-02 (Februari 2024)</option>
+                            <option value="2024-01">2024-01 (Januari 2024)</option>
+                            <option value="2024-03">2024-03 (Maret 2024)</option>
+                            <option value="all">Semua Periode</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4 col-lg-2">
+                        <label for="filterLab" class="form-label small fw-semibold text-secondary mb-1">Filter Laboratorium</label>
+                        <select id="filterLab" class="form-select">
+                            <option value="" selected>Semua Laboratorium</option>
+                            <option value="1">Lab Komputasi Dasar (ID: 1)</option>
+                            <option value="2">Lab Jaringan &amp; Keamanan (ID: 2)</option>
+                            <option value="3">Lab Multimedia &amp; Rekayasa Perangkat Lunak (ID: 3)</option>
+                            <option value="4">Lab Sistem Tertanam &amp; IoT (ID: 4)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4 col-lg-2">
+    <label for="filterJenisAset" class="form-label small fw-semibold text-secondary mb-1">
+        Filter Jenis Aset
+    </label>
+    <select id="filterJenisAset" class="form-select">
+        <option value="" selected>Semua Jenis Aset</option>
+        <option value="1">Komputer</option>
+        <option value="2">Printer</option>
+        <option value="3">Router</option>
+        <option value="4">Switch</option>
+        <option value="5">Proyektor dan Server</option>
+    </select>
+</div>
+                    <div class="col-md-4 col-lg-1 d-grid">
+                        <button id="btnResetFilter" type="button" class="btn btn-outline-secondary" title="Reset Filter">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Alert Status API -->
+        <div id="alertApiError" class="alert alert-warning d-none mb-4" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+            <span id="pesanApiError"></span>
+        </div>
+
+        <!-- Grid 6 Kartu KPI -->
+        
+<div class="row g-3 mb-4">
+    <!-- Kartu Total Aset -->
+    <div class="col-12 col-sm-6 col-xl-4">
+        <div class="card kpi-card h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div>
+                        <p class="text-muted small fw-semibold mb-1">Total Aset</p>
+                        <h3 class="fw-bold mb-1" id="kpiTotalAset">0</h3>
+                    </div>
+                    <div class="kpi-icon bg-primary bg-opacity-10 text-primary">
+                        <i class="bi bi-hdd-stack"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Kartu Komputer Aktif -->
+    <div class="col-12 col-sm-6 col-xl-4">
+        <div class="card kpi-card h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div>
+                        <p class="text-muted small fw-semibold mb-1">Komputer Aktif</p>
+                        <h3 class="fw-bold mb-1" id="kpiKomputerAktif">0</h3>
+                    </div>
+                    <div class="kpi-icon bg-success bg-opacity-10 text-success">
+                        <i class="bi bi-pc-display"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Kartu Kebutuhan Anggaran -->
+<div class="col-12 col-sm-6 col-xl-4">
+    <div class="card kpi-card h-100">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <p class="text-muted small fw-semibold mb-1">
+                        Kebutuhan Anggaran
+                    </p>
+                    <h3 class="fw-bold mb-1" id="kpiAnggaran">Rp0</h3>
+                </div>
+                <div class="kpi-icon bg-warning bg-opacity-10 text-warning">
+                    <i class="bi bi-wallet2"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+            
+
+            <div class="col-12 col-sm-6 col-xl-4">
+                <div class="card kpi-card h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <div>
+                                <p class="text-muted small fw-semibold mb-1">Persentase Perangkat Berfungsi</p>
+                                <h3 class="fw-bold mb-0" id="kpiPersentaseBerfungsi">0%</h3>
+                            </div>
+                            <div class="kpi-icon bg-success bg-opacity-10 text-success">
+                                <i class="bi bi-check-circle"></i>
+                            </div>
+                        </div>
+                        <div class="progress mb-1" style="height: 8px;">
+                            <div id="barPersentaseBerfungsi" class="progress-bar bg-success" role="progressbar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-4">
+                <div class="card kpi-card h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <p class="text-muted small fw-semibold mb-1">Jumlah Kerusakan</p>
+                                <h3 class="fw-bold mb-1" id="kpiJumlahKerusakan">0</h3>
+                            </div>
+                            <div class="kpi-icon bg-danger bg-opacity-10 text-danger">
+                                <i class="bi bi-exclamation-triangle"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-4">
+                <div class="card kpi-card h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <div>
+                                <p class="text-muted small fw-semibold mb-1">Utilisasi Ruangan</p>
+                                <h3 class="fw-bold mb-0" id="kpiUtilisasiRuangan">0%</h3>
+                            </div>
+                            <div class="kpi-icon bg-info bg-opacity-10 text-info">
+                                <i class="bi bi-building-check"></i>
+                            </div>
+                        </div>
+                        <div class="progress mb-1" style="height: 8px;">
+                            <div id="barUtilisasiRuangan" class="progress-bar bg-info" role="progressbar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-4">
+                <div class="card kpi-card h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <div>
+                                <p class="text-muted small fw-semibold mb-1">Pemeliharaan Tepat Waktu</p>
+                                <h3 class="fw-bold mb-0" id="kpiPemeliharaanTepatWaktu">0%</h3>
+                            </div>
+                            <div class="kpi-icon bg-warning bg-opacity-10 text-warning">
+                                <i class="bi bi-tools"></i>
+                            </div>
+                        </div>
+                        <div class="progress mb-1" style="height: 8px;">
+                            <div id="barPemeliharaanTepatWaktu" class="progress-bar bg-warning" role="progressbar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-sm-6 col-xl-4">
+                <div class="card kpi-card h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <p class="text-muted small fw-semibold mb-1">Rata-rata Waktu Penyelesaian</p>
+                                <h3 class="fw-bold mb-1" id="kpiRataWaktuPenyelesaian">0 Jam</h3>
+                            </div>
+                            <div class="kpi-icon bg-secondary bg-opacity-10 text-secondary">
+                                <i class="bi bi-stopwatch"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Baris Grafik Chart.js -->
+        <div class="row g-3 mb-4">
+            <div class="col-12 col-lg-7">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-header bg-white border-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="fw-bold mb-0">Tren Kerusakan Perangkat</h6>
+                        </div>
+                        <span class="badge bg-danger bg-opacity-10 text-danger">Line Chart</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="chart-container">
+                            <canvas id="chartTrenKerusakan"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-12 col-lg-5">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-header bg-white border-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="fw-bold mb-0">Utilisasi Ruangan per Laboratorium (%)</h6>
+                        </div>
+                        <span class="badge bg-info bg-opacity-10 text-info">Bar Chart</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="chart-container">
+                            <canvas id="chartUtilisasiRuangan"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filter Kategori Kerusakan (di bawah grafik) -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body">
+                <div class="row g-3 align-items-end">
+                    <div class="col-12 col-md-4">
+                        <label for="filterKategoriMasalah" class="form-label small fw-semibold text-secondary mb-1">
+                            Filter Kategori Kerusakan
+                        </label>
+                        <select id="filterKategoriMasalah" class="form-select">
+                            <option value="">Semua Kategori Kerusakan</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tabel Peringatan -->
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-0 pt-3 pb-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h6 class="fw-bold mb-0 text-danger">
+                        <i class="bi bi-bell-fill me-1"></i>Daftar Peringatan Prioritas
+                    </h6>
+                    <small class="text-muted">
+                    </small>
+                </div>
+                <span class="badge bg-danger" id="badgeJumlahPeringatan">0 Peringatan</span>
+            </div>
+            <div class="card-body pt-2">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 5%;">#</th>
+                                <th style="width: 22%;">Tipe Peringatan</th>
+                                <th style="width: 20%;">Target</th>
+                                <th style="width: 18%;">Laboratorium</th>
+                                <th style="width: 25%;">Detail</th>
+                                <th style="width: 10%;">Nilai</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbodyPeringatan"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Bootstrap 5 JS Bundle -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+    <script>
+        // Ganti sesuai URL server backend Anda, contoh: 'http://127.0.0.1:8000/api' atau 'http://localhost/folder-anda/api'
+        const API_BASE_URL = 'http://127.0.0.1:8000/api';
+        const API_ENDPOINTS = {
+            kpi: `${API_BASE_URL}/kpi`,
+            kerusakan: `${API_BASE_URL}/kerusakan`,
+            utilisasi: `${API_BASE_URL}/utilisasi`,
+            peringatan: `${API_BASE_URL}/peringatan`,
+            kategoriMasalah: `${API_BASE_URL}/kategori-masalah`,
+        };
+
+        const USE_REAL_API = true;
+
+        let chartKerusakanInstance = null;
+        let chartUtilisasiInstance = null;
+        let dashboardRequestSequence = 0;
+
+        function initCharts() {
+            if (typeof Chart === 'undefined') {
+                return;
+            }
+
+            const canvasKerusakan = document.getElementById('chartTrenKerusakan');
+            if (canvasKerusakan) {
+                const ctxKerusakan = canvasKerusakan.getContext('2d');
+                chartKerusakanInstance = new Chart(ctxKerusakan, {
+                    type: 'line',
+                    data: {
+                        labels: [],
+                        datasets: [{
+                            label: 'Jumlah Tiket Kerusakan',
+                            data: [],
+                            borderColor: '#dc3545',
+                            backgroundColor: 'rgba(220, 53, 69, 0.12)',
+                            borderWidth: 2.5,
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: true, position: 'top' } },
+                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+                    }
+                });
+            }
+
+            const canvasUtilisasi = document.getElementById('chartUtilisasiRuangan');
+            if (canvasUtilisasi) {
+                const ctxUtilisasi = canvasUtilisasi.getContext('2d');
+                chartUtilisasiInstance = new Chart(ctxUtilisasi, {
+                    type: 'bar',
+                    data: {
+                        labels: [],
+                        datasets: [{
+                            label: 'Utilisasi (%)',
+                            data: [],
+                            backgroundColor: ['#0d6efd', '#0dcaf0', '#198754', '#ffc107'],
+                            borderRadius: 6
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { y: { beginAtZero: true, max: 5 } }
+                    }
+                });
+            }
+        }
+
+        function formatTipePeringatan(tipe) {
+            if (tipe === 'kerusakan_berulang') return 'Kerusakan Berulang';
+            if (tipe === 'pemeliharaan_terlewat') return 'Pemeliharaan Terlewat';
+            if (tipe === 'ketersediaan_lab_rendah') return 'Ketersediaan Lab < 70%';
+            return tipe || '-';
+        }
+
+        function setApiError(message = '') {
+            const alertBox = document.getElementById('alertApiError');
+            const msgSpan = document.getElementById('pesanApiError');
+            if (!alertBox || !msgSpan) return;
+            if (!message) {
+                alertBox.classList.add('d-none');
+                msgSpan.textContent = '';
+                return;
+            }
+            msgSpan.textContent = message;
+            alertBox.classList.remove('d-none');
+        }
+
+        function buildEndpointUrl(
+            endpointUrl,
+            periode,
+            labId,
+            kategoriAsetId = '',
+            kategoriMasalahId = ''
+        ) {
+            const params = new URLSearchParams();
+
+            if (periode && periode !== 'all') {
+                params.set('periode', periode);
+            }
+
+            if (labId) {
+                params.set('laboratorium_id', labId);
+            }
+
+            if (kategoriAsetId) {
+                params.set('kategori_aset_id', kategoriAsetId);
+            }
+
+            if (kategoriMasalahId) {
+                params.set('kategori_masalah_id', kategoriMasalahId);
+            }
+
+            const query = params.toString();
+            return query ? `${endpointUrl}?${query}` : endpointUrl;
+        }
+
+        async function fetchJsonEndpoint(url) {
+            const response = await fetch(url, {
+                headers: { 'Accept': 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status} pada ${url}`);
+            }
+            return response.json();
+        }
+
+        async function loadKategoriMasalah() {
+            const select = document.getElementById('filterKategoriMasalah');
+
+            try {
+                const response = await fetchJsonEndpoint(API_ENDPOINTS.kategoriMasalah);
+
+                select.innerHTML = '<option value="">Semua Kategori Kerusakan</option>';
+
+                (response.data || []).forEach((kategori) => {
+                    const option = document.createElement('option');
+                    option.value = kategori.id;
+                    option.textContent = kategori.nama;
+                    select.appendChild(option);
+                });
+            } catch (error) {
+                console.error('Gagal memuat kategori kerusakan:', error);
+                setApiError(`Gagal memuat daftar kategori kerusakan: ${error.message}`);
+            }
+        }
+
+        function renderDashboard(payload = {}) {
+            const safePayload = payload && typeof payload === 'object' ? payload : {};
+            const kpiRes = safePayload.kpiRes || {};
+            const kerusakanRes = safePayload.kerusakanRes || {};
+            const utilisasiRes = safePayload.utilisasiRes || {};
+            const peringatanRes = safePayload.peringatanRes || {};
+
+            const kpi = (kpiRes && typeof kpiRes.data === 'object' && kpiRes.data !== null)
+                ? kpiRes.data
+                : (typeof kpiRes === 'object' ? kpiRes : {});
+
+            const persenBerfungsi = Number(kpi.persentase_perangkat_berfungsi ?? 0);
+            const persenUtilisasi = Number(kpi.utilisasi_ruangan ?? 0);
+            const persenPemeliharaan = Number(kpi.pemeliharaan_tepat_waktu ?? 0);
+
+            document.getElementById('kpiTotalAset').textContent = kpi.total_aset ?? 0;
+            document.getElementById('kpiKomputerAktif').textContent = kpi.komputer_aktif ?? 0;
+            document.getElementById('kpiAnggaran').textContent =
+    'Rp' + Number(kpi.kebutuhan_anggaran ?? 0).toLocaleString('id-ID');
+
+            document.getElementById('kpiPersentaseBerfungsi').textContent = persenBerfungsi + '%';
+            document.getElementById('barPersentaseBerfungsi').style.width = Math.min(100, Math.max(0, persenBerfungsi)) + '%';
+
+            document.getElementById('kpiJumlahKerusakan').textContent = kpi.jumlah_kerusakan ?? 0;
+
+            document.getElementById('kpiUtilisasiRuangan').textContent = persenUtilisasi + '%';
+            document.getElementById('barUtilisasiRuangan').style.width = Math.min(100, Math.max(0, persenUtilisasi)) + '%';
+
+            document.getElementById('kpiPemeliharaanTepatWaktu').textContent = persenPemeliharaan + '%';
+            document.getElementById('barPemeliharaanTepatWaktu').style.width = Math.min(100, Math.max(0, persenPemeliharaan)) + '%';
+
+            document.getElementById('kpiRataWaktuPenyelesaian').textContent = (kpi.rata_rata_waktu_penyelesaian_jam ?? 0) + ' Jam';
+
+            const kerusakanPayload = (kerusakanRes && typeof kerusakanRes.data === 'object' && !Array.isArray(kerusakanRes.data))
+                ? kerusakanRes.data
+                : kerusakanRes;
+
+            if (chartKerusakanInstance) {
+                chartKerusakanInstance.data.labels = Array.isArray(kerusakanPayload.labels) ? kerusakanPayload.labels : [];
+                chartKerusakanInstance.data.datasets[0].data = Array.isArray(kerusakanPayload.series) ? kerusakanPayload.series : [];
+                chartKerusakanInstance.update();
+            }
+
+            const utilisasiPayload = (utilisasiRes && typeof utilisasiRes.data === 'object' && !Array.isArray(utilisasiRes.data))
+                ? utilisasiRes.data
+                : utilisasiRes;
+
+            if (chartUtilisasiInstance) {
+                chartUtilisasiInstance.data.labels = Array.isArray(utilisasiPayload.labels) ? utilisasiPayload.labels : [];
+                chartUtilisasiInstance.data.datasets[0].data = Array.isArray(utilisasiPayload.series) ? utilisasiPayload.series : [];
+                chartUtilisasiInstance.update();
+            }
+
+            const items = Array.isArray(peringatanRes.items)
+                ? peringatanRes.items
+                : (Array.isArray(peringatanRes.data) ? peringatanRes.data : []);
+
+            const tbody = document.getElementById('tbodyPeringatan');
+            const badgeCount = document.getElementById('badgeJumlahPeringatan');
+            tbody.replaceChildren();
+            badgeCount.textContent = `${items.length} Peringatan`;
+
+            if (items.length === 0) {
+                const emptyRow = document.createElement('tr');
+                const emptyCell = document.createElement('td');
+                emptyCell.colSpan = 6;
+                emptyCell.className = 'text-center text-muted py-4';
+                emptyCell.textContent = 'Tidak ada peringatan untuk filter yang dipilih.';
+                emptyRow.appendChild(emptyCell);
+                tbody.appendChild(emptyRow);
+                return;
+            }
+
+            items.forEach((row, index) => {
+                const isDanger = row.tipe === 'kerusakan_berulang' || row.tipe === 'ketersediaan_lab_rendah';
+                const nilaiTampil = row.nilai !== null && row.nilai !== undefined
+                    ? (row.tipe === 'ketersediaan_lab_rendah' ? `${row.nilai}%` : row.nilai)
+                    : '-';
+
+                const tr = document.createElement('tr');
+                const cells = [
+                    { value: index + 1 },
+                    { value: formatTipePeringatan(row.tipe), badge: true, badgeClass: isDanger ? 'bg-danger' : 'bg-warning text-dark' },
+                    { value: row.target ?? '-', className: 'fw-semibold' },
+                    { value: row.laboratorium ?? '-' },
+                    { value: row.detail ?? '-' },
+                    { value: nilaiTampil, className: 'fw-semibold' },
+                ];
+
+                cells.forEach((cell) => {
+                    const td = document.createElement('td');
+                    if (cell.className) td.className = cell.className;
+
+                    if (cell.badge) {
+                        const badge = document.createElement('span');
+                        badge.className = `badge ${cell.badgeClass}`;
+                        badge.textContent = String(cell.value);
+                        td.appendChild(badge);
+                    } else {
+                        td.textContent = String(cell.value);
+                    }
+
+                    tr.appendChild(td);
+                });
+
+                tbody.appendChild(tr);
+            });
+        }
+
+        async function loadDashboardData() {
+            const requestSequence = ++dashboardRequestSequence;
+            const periode = document.getElementById('filterPeriode').value;
+            const labId = document.getElementById('filterLab').value;
+            const kategoriAsetId = document.getElementById('filterJenisAset').value;
+            const kategoriMasalahId = document.getElementById('filterKategoriMasalah').value;
+            const badgeMode = document.getElementById('badgeModeData');
+            const badgeStatus = document.getElementById('badgeEndpointStatus');
+
+            setApiError('');
+
+            if (window.location.protocol === 'file:' && API_BASE_URL.startsWith('/')) {
+                badgeStatus.textContent = 'URL Tidak Valid';
+                setApiError('Halaman dibuka sebagai file lokal (file://). Ubah API_BASE_URL menjadi URL penuh server API (contoh: http://127.0.0.1:8000/api) dan jalankan server backend.');
+                return;
+            }
+
+            if (!USE_REAL_API) {
+                badgeMode.textContent = 'Mode API Nonaktif';
+                badgeStatus.textContent = 'Nonaktif';
+                renderDashboard({});
+                return;
+            }
+
+            badgeMode.textContent = `Mode API (${API_BASE_URL})`;
+            badgeStatus.textContent = 'Memuat...';
+
+            const kpiUrl = buildEndpointUrl(
+                API_ENDPOINTS.kpi,
+                periode,
+                labId,
+                kategoriAsetId,
+                kategoriMasalahId
+            );
+
+            const kerusakanUrl = buildEndpointUrl(
+                API_ENDPOINTS.kerusakan,
+                periode,
+                labId,
+                kategoriAsetId,
+                kategoriMasalahId
+            );
+
+            const utilisasiUrl = buildEndpointUrl(
+                API_ENDPOINTS.utilisasi,
+                periode,
+                labId
+            );
+
+            const peringatanUrl = buildEndpointUrl(
+                API_ENDPOINTS.peringatan,
+                periode,
+                labId,
+                '',
+                kategoriMasalahId
+            );
+            try {
+                const [kpiRes, kerusakanRes, utilisasiRes, peringatanRes] = await Promise.all([
+                    fetchJsonEndpoint(kpiUrl),
+                    fetchJsonEndpoint(kerusakanUrl),
+                    fetchJsonEndpoint(utilisasiUrl),
+                    fetchJsonEndpoint(peringatanUrl),
+                ]);
+
+                // Abaikan respons lama jika pengguna sudah mengganti filter lagi.
+                if (requestSequence !== dashboardRequestSequence) return;
+
+                renderDashboard({ kpiRes, kerusakanRes, utilisasiRes, peringatanRes });
+                badgeStatus.textContent = 'Terhubung';
+            } catch (error) {
+                if (requestSequence !== dashboardRequestSequence) return;
+                badgeStatus.textContent = 'Gagal Terhubung';
+                setApiError(`Gagal mengambil data dari endpoint API (${API_BASE_URL}): ${error.message}. Pastikan server backend & database aktif, serta sesuaikan API_BASE_URL jika berbeda host/port.`);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            initCharts();
+            await loadKategoriMasalah();
+            loadDashboardData();
+
+            document.getElementById('filterPeriode').addEventListener('change', loadDashboardData);
+            document.getElementById('filterLab').addEventListener('change', loadDashboardData);
+            document.getElementById('filterJenisAset').addEventListener('change', loadDashboardData);
+            document.getElementById('filterKategoriMasalah').addEventListener('change', loadDashboardData);
+            document.getElementById('btnResetFilter').addEventListener('click', () => {
+                document.getElementById('filterPeriode').value = '2024-02';
+                document.getElementById('filterLab').value = '';
+                document.getElementById('filterJenisAset').value = '';
+                document.getElementById('filterKategoriMasalah').value = '';
+                loadDashboardData();
+            });
+        });
+    </script>
+</body>
+</html>
