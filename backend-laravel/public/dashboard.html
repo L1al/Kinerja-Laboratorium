@@ -266,8 +266,16 @@
                     <div class="card-header bg-white border-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="fw-bold mb-0">Tren Kerusakan Perangkat</h6>
+                            <small class="text-muted">Jumlah tiket berdasarkan waktu laporan</small>
                         </div>
-                        <span class="badge bg-danger bg-opacity-10 text-danger">Line Chart</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <select id="filterAgregasi" class="form-select form-select-sm" style="width: auto; min-width: 135px;" aria-label="Pilih agregasi grafik kerusakan">
+                                <option value="harian">Harian</option>
+                                <option value="bulanan" selected>Bulanan</option>
+                                <option value="semesteran">Semesteran</option>
+                            </select>
+                            <span class="badge bg-danger bg-opacity-10 text-danger">Line Chart</span>
+                        </div>
                     </div>
                     <div class="card-body">
                         <div class="chart-container">
@@ -282,6 +290,7 @@
                     <div class="card-header bg-white border-0 pt-3 pb-0 d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="fw-bold mb-0">Utilisasi Ruangan per Laboratorium (%)</h6>
+                            <small class="text-muted">Persentase penggunaan ruangan berdasarkan jadwal praktikum</small>
                         </div>
                         <span class="badge bg-info bg-opacity-10 text-info">Bar Chart</span>
                     </div>
@@ -446,7 +455,8 @@
             periode,
             labId,
             kategoriAsetId = '',
-            kategoriMasalahId = ''
+            kategoriMasalahId = '',
+            agregasi = ''
         ) {
             const params = new URLSearchParams();
 
@@ -464,6 +474,10 @@
 
             if (kategoriMasalahId) {
                 params.set('kategori_masalah_id', kategoriMasalahId);
+            }
+
+            if (agregasi) {
+                params.set('agregasi', agregasi);
             }
 
             const query = params.toString();
@@ -615,6 +629,7 @@
             const labId = document.getElementById('filterLab').value;
             const kategoriAsetId = document.getElementById('filterJenisAset').value;
             const kategoriMasalahId = document.getElementById('filterKategoriMasalah').value;
+            const agregasi = document.getElementById('filterAgregasi').value;
             const badgeMode = document.getElementById('badgeModeData');
             const badgeStatus = document.getElementById('badgeEndpointStatus');
 
@@ -649,7 +664,8 @@
                 periode,
                 labId,
                 kategoriAsetId,
-                kategoriMasalahId
+                kategoriMasalahId,
+                agregasi
             );
 
             const utilisasiUrl = buildEndpointUrl(
@@ -694,6 +710,7 @@
             document.getElementById('filterLab').addEventListener('change', loadDashboardData);
             document.getElementById('filterJenisAset').addEventListener('change', loadDashboardData);
             document.getElementById('filterKategoriMasalah').addEventListener('change', loadDashboardData);
+            document.getElementById('filterAgregasi').addEventListener('change', loadDashboardData);
             document.getElementById('btnResetFilter').addEventListener('click', () => {
                 document.getElementById('filterPeriode').value = '2024-02';
                 document.getElementById('filterLab').value = '';
